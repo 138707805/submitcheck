@@ -430,7 +430,7 @@ export default function DocDoctor() {
 
   return (
     <section className="docdoctor report" aria-label="진단 결과 리포트" ref={topRef} data-testid="report-view">
-      <div className="report-toolbar">
+      <div className="report-toolbar" data-testid="report-toolbar">
         <button
           type="button"
           className="btn btn-ghost"

@@ -1,4 +1,4 @@
-import { buildDiff, buildSections, diagnoseDocument, findHeadings, normalizeText, type DiffResult } from './engine';
+import { buildDiff, buildSections, diagnoseDocument, findAppendixIndex, findHeadings, normalizeText, type DiffResult } from './engine';
 import { getStage } from './templates';
 import type {
   DiagnosisReport,
@@ -99,11 +99,6 @@ function toLines(text: string, page: number): DocLine[] {
     .map((t) => ({ page, text: t }));
 }
 
-function isAppendixLine(text: string): boolean {
-  const n = normalizeText(text);
-  return text.trim().length <= 42 && (n.startsWith('부록') || n.startsWith('참고자료') || n.startsWith('appendix'));
-}
-
 function applyFix(lines: DocLine[], fix: FixAction, template: StageTemplate): DocLine[] {
   switch (fix.type) {
     case 'append-to-section': {
@@ -117,13 +112,8 @@ function applyFix(lines: DocLine[], fix: FixAction, template: StageTemplate): Do
       const m = /^\s*(\d+)/.exec(fix.headingLine);
       const order = m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
       const headings = findHeadings(lines, template);
-      let insertAt = lines.length;
-      for (let i = 0; i < lines.length; i++) {
-        if (isAppendixLine(lines[i].text)) {
-          insertAt = i;
-          break;
-        }
-      }
+      const appendixIdx = findAppendixIndex(lines);
+      let insertAt = appendixIdx >= 0 ? appendixIdx : lines.length;
       for (const item of template.items) {
         if (item.expectedIndex <= order) continue;
         const h = headings[item.id];

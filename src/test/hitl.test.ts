@@ -150,7 +150,7 @@ describe('HITL 보완안 선택과 상태 저장', () => {
     const res = revalidate(report, decisions);
     expect(res.after.forbiddenScan.dangerHits).toBe(0);
     expect(res.after.items.find((i) => i.key === 'forbidden-pass')!.verdict).toBe('pass');
-    expect(res.diff.resolved.some((e) => e.key === 'forbidden')).toBe(true);
+    expect(res.diff.resolved.filter((e) => e.key.startsWith('forbidden')).length).toBeGreaterThan(0);
     expect(res.diff.summary).toContain('해소');
   });
 
@@ -163,7 +163,7 @@ describe('HITL 보완안 선택과 상태 저장', () => {
     const decisions = recordAppliedDecision({}, hit, hit.suggestions[1]);
     const res = revalidate(report, decisions);
     expect(res.after.forbiddenScan.dangerHits).toBe(0);
-    expect(res.diff.resolved.some((e) => e.key === 'forbidden')).toBe(true);
+    expect(res.diff.resolved.filter((e) => e.key.startsWith('forbidden')).length).toBeGreaterThan(0);
   });
 
   it('결정 상태는 localStorage에 저장되고 다시 불러온다', () => {

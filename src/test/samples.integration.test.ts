@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { diagnoseDocument, normalizeText } from '../lib/engine';
+import { recordAppliedDecision, revalidate } from '../lib/hitl';
 import { buildLinesFromTextItems } from '../lib/pdfLines';
 import { getStage } from '../lib/templates';
 import type { DocLine, DocModel } from '../lib/types';
@@ -64,6 +65,33 @@ describe('샘플 PDF 3종 실제 파싱·진단 (pdf.js)', () => {
     expect(report.items.find((i) => i.key === 's7')?.verdict).toBe('danger');
     expect(report.items.find((i) => i.key === 's1')?.verdict).toBe('pass');
     expect(report.counts.danger).toBe(2);
+
+    // 누락본에 보완안 1(표/체크 추가)을 반영해 재검증하면 두 항목이 해소되어야 한다
+    let decisions = {};
+    const s7 = report.items.find((i) => i.key === 's7')!;
+    const s5 = report.items.find((i) => i.key === 's5')!;
+    decisions = recordAppliedDecision(decisions, s7, s7.suggestions[0]);
+    decisions = recordAppliedDecision(decisions, s5, s5.suggestions[0]);
+    const res = revalidate(report, decisions);
+    console.log('[missing] revalidate', res.diff.summary, res.after.overall, res.diff.entries.map((e) => `${e.key}:${e.before}->${e.after}(${e.change})`).join(' '));
+    for (const k of ['s5', 's7']) {
+      const it = res.after.items.find((i) => i.key === k)!;
+      console.log('[missing] after', k, it.verdict, it.summary);
+    }
+    expect(res.after.items.find((i) => i.key === 's7')!.verdict).toBe('pass');
+    expect(res.after.items.find((i) => i.key === 's5')!.verdict).toBe('pass');
+    expect(res.diff.resolved).toHaveLength(2);
+    expect(res.after.overall).toBe('제출 가능');
+
+    // 보완안 2(문단 보강)도 두 항목을 해소해야 한다
+    let decB = {};
+    decB = recordAppliedDecision(decB, s7, s7.suggestions[1]);
+    decB = recordAppliedDecision(decB, s5, s5.suggestions[1]);
+    const resB = revalidate(report, decB);
+    console.log('[missing] B', resB.diff.summary, resB.after.overall, resB.after.items.filter((i) => i.key === 's5' || i.key === 's7').map((i) => `${i.key}:${i.verdict}:${i.pageEstimate}`).join(' '));
+    expect(resB.after.items.find((i) => i.key === 's7')!.verdict).toBe('pass');
+    expect(resB.after.items.find((i) => i.key === 's5')!.verdict).toBe('pass');
+    expect(resB.diff.resolved).toHaveLength(2);
   }, 60000);
 
   it('비교 샘플 B(위험 문구): 평가 조작 지시문 패턴과 예시 데이터 구분 누락이 위험으로 잡힌다', async () => {
@@ -80,5 +108,16 @@ describe('샘플 PDF 3종 실제 파싱·진단 (pdf.js)', () => {
     expect(s7.verdict).toBe('danger');
     expect(s7.missingPoints).toContain('예시 데이터·시뮬레이션 활용 부분 구분');
     expect(report.items.find((i) => i.key === 'page-count')?.verdict).toBe('pass');
+
+    // 금지 문구 3건 + 세부 요구 1건에 보완안 1을 반영하면 재검증에서 모두 해소된다
+    let decisions = {};
+    for (const hit of forbidden) decisions = recordAppliedDecision(decisions, hit, hit.suggestions[0]);
+    decisions = recordAppliedDecision(decisions, s7, s7.suggestions[0]);
+    const res = revalidate(report, decisions);
+    console.log('[risk] revalidate', res.diff.summary, res.after.overall, res.diff.resolved.map((e) => e.key).join(','));
+    expect(res.diff.resolved).toHaveLength(4);
+    expect(res.diff.remaining).toHaveLength(0);
+    expect(res.after.forbiddenScan.dangerHits).toBe(0);
+    expect(res.after.overall).toBe('제출 가능');
   }, 60000);
 });

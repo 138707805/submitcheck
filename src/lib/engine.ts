@@ -110,7 +110,7 @@ export function findHeadings(lines: DocLine[], template: StageTemplate): Record<
   return result;
 }
 
-function findAppendixIndex(lines: DocLine[]): number {
+export function findAppendixIndex(lines: DocLine[]): number {
   const tocPages = tocPagesOf(lines);
   for (let i = 0; i < lines.length; i++) {
     if (tocPages.has(lines[i].page)) continue;
@@ -200,8 +200,11 @@ function sectionSuggestions(item: ItemSpec, failed: DetailSpec[], missing: boole
   const paragraphs = failed.map((d) => d.suggestionParagraph).join('\n\n');
   const desc = failed.map((d) => d.missingMessage).join(' ');
   if (missing) {
-    const textA = `${headingLine}\n${tables}`;
-    const textB = `${headingLine}\n${paragraphs}`;
+    const intro = `이 절은 대회 요강의 필수 구성 항목 「${item.title}」입니다. 아래의 요구 체크리스트와 표·문단을 붙여넣은 뒤 실제 기획 내용으로 다듬어 사용하세요. 표가 편하면 보완안 1의 표를, 문단이 편하면 보완안 2의 문단을 그대로 붙여넣어도 됩니다. 이 절이 없으면 필수 구성 누락(위험)으로 판정됩니다.`;
+    const checklist = item.details.map((d, i) => `- [ ] 요구 ${i + 1}: ${d.label} (요강 ${d.ruleId})`).join('\n');
+    const guidance = `작성 안내 — 요강은 이 절에서 ${item.details.map((d) => d.label).join(', ')}을 확인합니다. 각 세부 요구를 표와 문단으로 정리하고, 분량은 전체 문서 기준 약 ${item.minPageEstimate}쪽 이상이 되도록 실제 내용을 채워 주세요. 분량이 부족하면 해당 절의 예시·근거·한계를 덧붙여 약 ${item.minPageEstimate}쪽 이상으로 작성합니다. 예시 데이터나 시뮬레이션을 사용했다면 그 범위를 실제 구현과 구분해 반드시 명시하고, 각 세부 요구가 문서의 어느 쪽에 있는지 적어 두면 검토가 빨라집니다. 표·그림·근거를 함께 배치하면 이해도가 높아집니다. 다 작성한 뒤 수정본 PDF를 다시 올려 재검증하면 해소·잔여 항목을 비교해 보여 드립니다. 요구사항을 모두 채운 뒤에는 원문 인용과 함께 다시 진단해 해소·잔여 항목을 확인하세요.`;
+    const textA = [headingLine, intro, '요구 체크리스트', checklist, tables, guidance].join('\n\n');
+    const textB = [headingLine, intro, '요구 체크리스트', checklist, paragraphs, guidance].join('\n\n');
     return [
       {
         id: 'A',
@@ -682,36 +685,45 @@ export function buildDiff(before: DiagnosisReport, after: DiagnosisReport): Diff
     entries.push({ key, label, before: bv, after: av, change, note });
   }
 
-  // 금지 규칙 묶음
+  // 금지 규칙 — 감지 건수만큼 항목을 만들어 이전/이후를 비교한다
   const beforeForbidden = before.items.filter((i) => i.kind === 'forbidden' && i.verdict === 'danger');
   const afterForbidden = after.items.filter((i) => i.kind === 'forbidden' && i.verdict === 'danger');
-  const bv: Verdict = beforeForbidden.length > 0 ? 'danger' : 'pass';
-  const av: Verdict = afterForbidden.length > 0 ? 'danger' : 'pass';
-  let fChange: DiffChange = 'unchanged';
-  let fNote = '';
-  if (beforeForbidden.length > 0 && afterForbidden.length === 0) {
-    fChange = 'resolved';
-    fNote = '해소됨';
-  } else if (beforeForbidden.length > 0 && afterForbidden.length > 0) {
-    if (afterForbidden.length < beforeForbidden.length) {
-      fChange = 'partial';
-      fNote = `${beforeForbidden.length}건 → ${afterForbidden.length}건으로 감소`;
-    } else {
-      fChange = 'remaining';
-      fNote = '잔여';
+  const fTotal = Math.max(beforeForbidden.length, afterForbidden.length);
+  if (fTotal === 0) {
+    entries.push({
+      key: 'forbidden',
+      label: '평가 조작 지시문 스캔',
+      before: 'pass',
+      after: 'pass',
+      change: 'unchanged',
+      note: '',
+    });
+  } else {
+    for (let i = 0; i < fTotal; i++) {
+      const bv: Verdict = i < beforeForbidden.length ? 'danger' : 'pass';
+      const av: Verdict = i < afterForbidden.length ? 'danger' : 'pass';
+      let change: DiffChange = 'unchanged';
+      let note = '';
+      if (bv === 'danger' && av === 'pass') {
+        change = 'resolved';
+        note = '해소됨';
+      } else if (bv === 'pass' && av === 'danger') {
+        change = 'new';
+        note = '새로 확인된 항목';
+      } else if (bv === 'danger' && av === 'danger') {
+        change = 'remaining';
+        note = '잔여';
+      }
+      entries.push({
+        key: `forbidden-${i}`,
+        label: `평가 조작 지시문 스캔 ${i + 1}`,
+        before: bv,
+        after: av,
+        change,
+        note,
+      });
     }
-  } else if (beforeForbidden.length === 0 && afterForbidden.length > 0) {
-    fChange = 'new';
-    fNote = '새로 확인된 항목';
   }
-  entries.push({
-    key: 'forbidden',
-    label: '평가 조작 지시문 스캔',
-    before: bv,
-    after: av,
-    change: fChange,
-    note: fNote,
-  });
 
   const resolved = entries.filter((e) => e.change === 'resolved');
   const partiallyResolved = entries.filter((e) => e.change === 'partial');
