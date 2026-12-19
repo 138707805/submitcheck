@@ -17,7 +17,7 @@ interface PagesContext {
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 13000;
 const MAX_BODY_BYTES = 300 * 1024;
-const USER_AGENT = 'SubmitCheck-LinkDoctor/1.0 (+https://submitcheck.pages.dev)';
+const USER_AGENT = 'SubmitCheck-LinkDoctor/1.0 (+https://submitcheck-app.pages.dev)';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {

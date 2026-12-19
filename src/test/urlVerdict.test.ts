@@ -149,9 +149,9 @@ describe('링크 닥터 — 3단 판정', () => {
 describe('링크 닥터 — 폴백 예시 데이터(규칙+시뮬레이션 범위)', () => {
   it('프리셋 주소마다 예상 판정이 나온다', () => {
     const now = '2026-12-19T05:00:00.000Z';
-    expect(fallbackForUrl('https://submitcheck.pages.dev/', now).analysis.verdict).toBe('체험 가능');
+    expect(fallbackForUrl('https://submitcheck-app.pages.dev/', now).analysis.verdict).toBe('체험 가능');
     expect(fallbackForUrl('https://github.com/login', now).analysis.verdict).toBe('체험 불가');
-    expect(fallbackForUrl('https://submitcheck.pages.dev/this-page-does-not-exist', now).analysis.verdict).toBe('체험 불가');
+    expect(fallbackForUrl('https://submitcheck-app.pages.dev/this-page-does-not-exist', now).analysis.verdict).toBe('체험 불가');
     expect(fallbackForUrl('https://example.com/', now).analysis.verdict).toBe('주의');
     const generic = fallbackForUrl('https://my-app.vercel.app/', now);
     expect(generic.matchedPreset).toBe(false);

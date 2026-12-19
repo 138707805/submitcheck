@@ -131,7 +131,7 @@ export default function LinkDoctor() {
           {result.fallback && (
             <div className="alert alert-warn" role="status" data-testid="fallback-banner">
               서버 검사 API에 연결할 수 없어 <b>예시 데이터(규칙+시뮬레이션 범위)</b>로 표시합니다.
-              {result.matchedPreset ? ' 프리셋 주소의 예시 결과입니다.' : ''} 배포된 https://submitcheck.pages.dev 에서는 실제 HTTP
+              {result.matchedPreset ? ' 프리셋 주소의 예시 결과입니다.' : ''} 배포된 https://submitcheck-app.pages.dev 에서는 실제 HTTP
               검사가 동작합니다.
             </div>
           )}

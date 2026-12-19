@@ -48,7 +48,7 @@ export function fallbackForUrl(rawUrl: string, checkedAt: string): FallbackOutco
     const probe = { ...baseProbe(rawUrl, checkedAt), html: GITHUB_LOGIN_HTML };
     return { probe, analysis: analyzeUrlProbe(probe), matchedPreset: true };
   }
-  if (lower.includes('submitcheck.pages.dev')) {
+  if (lower.includes('submitcheck-app.pages.dev') || lower.includes('submitcheck-8i7.pages.dev')) {
     if (lower.includes('does-not-exist') || lower.includes('404')) {
       const probe: UrlProbe = {
         ...baseProbe(rawUrl, checkedAt),
@@ -94,7 +94,7 @@ export function fallbackForUrl(rawUrl: string, checkedAt: string): FallbackOutco
       },
     ],
     guidance: [
-      '배포된 https://submitcheck.pages.dev 에서는 실제 HTTP 검사가 동작합니다.',
+      '배포된 https://submitcheck-app.pages.dev 에서는 실제 HTTP 검사가 동작합니다.',
       '직접 링크를 열어 로그인·결제·개인 API 키 입력 없이 체험할 수 있는지 확인하세요.',
       '시뮬레이션 범위와 예시 데이터가 화면에 표시되어 있는지 확인하세요.',
     ],

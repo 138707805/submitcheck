@@ -603,7 +603,7 @@ const S4: StageTemplate = {
           severity: 'warn',
           ruleId: 'R4-06',
           missingMessage: '프로토타입 체험 링크·조건 안내가 부족합니다.',
-          suggestionTable: '| 구분 | 내용 |\n| --- | --- |\n| 체험 링크 | https://submitcheck.pages.dev (로그인 없이 체험) |',
+          suggestionTable: '| 구분 | 내용 |\n| --- | --- |\n| 체험 링크 | https://submitcheck-app.pages.dev (로그인 없이 체험) |',
           suggestionParagraph: '프로토타입 체험 링크와 접속 조건을 안내합니다.',
         },
       ],

@@ -395,7 +395,9 @@ export function analyzeUrlProbe(probe: UrlProbe): UrlAnalysis {
   if (fails.length > 0) {
     verdict = '체험 불가';
     tone = 'danger';
-    if (!probe.ok || (probe.status != null && probe.status >= 400)) {
+    if (!probe.ok && probe.error && probe.status == null) {
+      summary = `체험 불가 — ${probe.error}`;
+    } else if (!probe.ok || (probe.status != null && probe.status >= 400)) {
       summary = '체험 불가 — 접속할 수 없거나 오류 페이지가 반환됩니다.';
     } else if (nonHtml) {
       summary = '체험 불가 — 브라우저에서 열리는 HTML 페이지가 아닙니다.';
@@ -463,8 +465,8 @@ export interface UrlPreset {
   expectation: string;
 }
 export const URL_PRESETS: UrlPreset[] = [
-  { label: '정상 예시 · 서밋체커', url: 'https://submitcheck.pages.dev/', expectation: '체험 가능 예상' },
+  { label: '정상 예시 · 서밋체커', url: 'https://submitcheck-app.pages.dev/', expectation: '체험 가능 예상' },
   { label: '로그인 벽 예시 · GitHub 로그인', url: 'https://github.com/login', expectation: '체험 불가 예상' },
-  { label: '404 예시 · 없는 주소', url: 'https://submitcheck.pages.dev/this-page-does-not-exist', expectation: '체험 불가 예상' },
+  { label: '404 예시 · 없는 주소', url: 'https://submitcheck-app.pages.dev/this-page-does-not-exist', expectation: '체험 불가 예상' },
   { label: '표기 없음 예시 · example.com', url: 'https://example.com/', expectation: '주의 예상' },
 ];

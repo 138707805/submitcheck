@@ -3,7 +3,8 @@
 DACON 월간 해커톤: **HUMAN IN THE LOOP** 1차 기획서의 서비스 **서밋체커(SubmitCheck)** 웹 프로토타입입니다.
 로그인·설치·결제·개인 API 키 입력 없이 접속 즉시 모든 핵심 기능을 체험할 수 있습니다.
 
-- 라이브: <https://submitcheck.pages.dev>
+- 라이브: <https://submitcheck-app.pages.dev> (보조 주소: <https://submitcheck-8i7.pages.dev>)
+- ※ `submitcheck.pages.dev`는 다른 Cloudflare 계정이 이미 사용 중이어서 사용할 수 없습니다.
 - 저장소: <https://github.com/138707805/submitcheck>
 
 ## 핵심 기능
