@@ -8,10 +8,19 @@ import {
   type AdminState,
   type QueueSubmission,
 } from '../lib/admin';
+import { runAiNotice } from '../lib/ai';
 import { Badge, downloadText } from './ui';
 
 type StatusFilter = 'all' | '확인 필요' | '통과 추정' | '승인' | '제외';
 type IssueFilter = 'all' | '용량·쪽수' | '구성 누락' | '세부 요구' | '금지 문구' | 'URL 오류';
+
+interface AiNoticeState {
+  status: 'loading' | 'ok' | 'fallback';
+  text?: string;
+  modelLabel?: string;
+  latencyMs?: number;
+  error?: string;
+}
 
 const ISSUE_FILTERS: IssueFilter[] = ['all', '용량·쪽수', '구성 누락', '세부 요구', '금지 문구', 'URL 오류'];
 
@@ -38,6 +47,7 @@ export default function AdminQueue() {
   const [ownQueue] = useState<QueueSubmission[]>(() => loadOwnQueue());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('확인 필요');
   const [issueFilter, setIssueFilter] = useState<IssueFilter>('all');
+  const [aiNotices, setAiNotices] = useState<Record<string, AiNoticeState>>({});
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     const ownConfirmed = loadOwnQueue().find((s) => s.status === '확인 필요');
     return ownConfirmed?.id ?? EXAMPLE_SUBMISSIONS.find((s) => s.status === '확인 필요')?.id ?? null;
@@ -94,6 +104,20 @@ export default function AdminQueue() {
     });
   };
 
+  /** 운영진이 [승인]한 건에 대해서만 호출된다 — Workers AI 맞춤 보완 안내 문안 초안 */
+  const generateAiNotice = (sub: QueueSubmission) => {
+    setAiNotices((prev) => ({ ...prev, [sub.id]: { status: 'loading' } }));
+    void runAiNotice(sub).then((res) => {
+      setAiNotices((prev) => ({
+        ...prev,
+        [sub.id]:
+          res.ok && res.source === 'workers-ai' && res.data && 'notice' in res.data
+            ? { status: 'ok', text: res.data.notice, modelLabel: res.modelLabel, latencyMs: res.latencyMs }
+            : { status: 'fallback', error: res.error ?? 'Workers AI 호출에 실패했습니다. 규칙 엔진 초안을 사용하세요.' },
+      }));
+    });
+  };
+
   const approvedList = all.filter((s) => adminState[s.id]?.decision === 'approved');
 
   const draftValue = (sub: QueueSubmission): string => adminState[sub.id]?.draft ?? buildNoticeDraft(sub);
@@ -123,6 +147,7 @@ export default function AdminQueue() {
         <div className="hero-eyebrow">
           <Badge tone="example">예시 데이터 · 가상 제출물 40건</Badge>
           <Badge tone="sim">규칙+시뮬레이션 범위</Badge>
+          <Badge tone="ai">Workers AI 맞춤 문안 실호출 · 승인 후에만</Badge>
           <Badge tone="hitl">사람이 승인한 건만 안내 초안 활성화</Badge>
         </div>
         <h1>운영진 형식 검수 보조 — 형식 미달 건만 골라, 사람이 승인합니다</h1>
@@ -323,12 +348,71 @@ export default function AdminQueue() {
                       </button>
                       <span className="muted small">문안 수정 가능 · 발송 확정은 운영진이 직접 합니다</span>
                     </div>
+
+                    <div className="ai-notice-box" data-testid="ai-notice-box">
+                      <div className="ai-fix-top">
+                        <Badge tone="ai">Workers AI 실호출</Badge>
+                        <span className="muted small">승인한 이 건에 대해서만, 누를 때 맞춤 문안을 생성합니다</span>
+                      </div>
+                      {aiNotices[selected.id]?.status === 'loading' && (
+                        <p className="muted small" data-testid="ai-notice-loading">
+                          Workers AI 무료 모델이 맞춤 문안을 쓰는 중…
+                        </p>
+                      )}
+                      {aiNotices[selected.id]?.status === 'ok' && aiNotices[selected.id]?.text && (
+                        <>
+                          <pre className="sug-text ai-notice-text" data-testid="ai-notice-text">
+                            {aiNotices[selected.id].text}
+                          </pre>
+                          <div className="draft-actions">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              data-testid="ai-notice-apply"
+                              onClick={() => updateDraft(selected.id, aiNotices[selected.id].text ?? '')}
+                            >
+                              초안에 적용
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              data-testid="ai-notice-regen"
+                              onClick={() => generateAiNotice(selected)}
+                            >
+                              다시 생성
+                            </button>
+                            <span className="muted small">
+                              {aiNotices[selected.id].modelLabel ?? 'Workers AI 무료 모델'} · {aiNotices[selected.id].latencyMs ?? 0}ms ·
+                              사람이 검토·수정 후 직접 발송
+                            </span>
+                          </div>
+                        </>
+                      )}
+                      {aiNotices[selected.id]?.status === 'fallback' && (
+                        <div className="alert alert-warn" role="status" data-testid="ai-notice-fallback">
+                          <b>규칙 엔진 폴백:</b> {aiNotices[selected.id].error} 위 규칙 엔진 초안을 그대로 사용할 수 있습니다.
+                        </div>
+                      )}
+                      {!aiNotices[selected.id] && (
+                        <div className="draft-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            data-testid="ai-notice-btn"
+                            onClick={() => generateAiNotice(selected)}
+                          >
+                            Workers AI 맞춤 문안 생성
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </>
                 ) : (
                   <div className="draft-locked" data-testid="draft-locked">
                     <span aria-hidden="true">🔒</span>
                     <p className="muted small">
-                      승인한 건에 대해서만 보완 안내 문안 초안이 활성화됩니다. 승인하지 않은 건은 어떤 안내도 나가지 않습니다.
+                      승인한 건에 대해서만 보완 안내 문안 초안과 Workers AI 맞춤 문안이 활성화됩니다. 승인하지 않은 건은 어떤
+                      안내도 나가지 않습니다.
                     </p>
                     <pre className="sug-text draft-preview" aria-hidden="true">
                       {buildNoticeDraft(selected)}

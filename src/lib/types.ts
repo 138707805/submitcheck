@@ -75,8 +75,10 @@ export type FixAction =
   | { type: 'remove-sentence'; sentence: string }
   | { type: 'replace-sentence'; sentence: string; replacement: string };
 
+export type SuggestionId = 'A' | 'B' | 'C' | 'AI';
+
 export interface Suggestion {
-  id: 'A' | 'B' | 'C';
+  id: SuggestionId;
   label: string;
   description: string;
   /** 붙여넣기용 예시 문안 (C는 빈 문자열) */

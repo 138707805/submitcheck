@@ -2,6 +2,13 @@ import { useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 import { diagnoseDocument, type DiffResult } from '../lib/engine';
 import {
+  buildAiSuggestion,
+  runAiDiagnose,
+  runAiFix,
+  type AiDiagnoseData,
+  type AiFixData,
+} from '../lib/ai';
+import {
   buildChecklistMarkdown,
   clearSavedDecisions,
   diffWithNewReport,
@@ -16,11 +23,36 @@ import { parsePdfFile } from '../lib/pdf';
 import { loadSampleFile, SAMPLES, type SampleDef } from '../lib/samples';
 import { addOwnSubmission, submissionFromReport } from '../lib/admin';
 import { STAGE_LIST, getStage } from '../lib/templates';
-import type { DiagnosisReport, ReportItem, StageId } from '../lib/types';
+import type { DiagnosisReport, ReportItem, StageId, Suggestion, SuggestionId } from '../lib/types';
 import { Badge, downloadText, sleep, VerdictPill } from './ui';
 
 type Phase = 'idle' | 'checking' | 'report';
 type Filter = 'all' | 'danger' | 'warn' | 'pass';
+
+interface AiDiagState {
+  status: 'idle' | 'loading' | 'ok' | 'fallback';
+  data?: AiDiagnoseData;
+  model?: string;
+  modelLabel?: string;
+  latencyMs?: number;
+  error?: string;
+}
+
+interface AiFixState {
+  status: 'loading' | 'ok' | 'fallback';
+  data?: AiFixData;
+  model?: string;
+  modelLabel?: string;
+  latencyMs?: number;
+  error?: string;
+}
+
+interface AiItemView {
+  text: string;
+  comment: string;
+  modelLabel?: string;
+  source: 'fix' | 'diag';
+}
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)}MB`;
@@ -29,7 +61,7 @@ function formatBytes(bytes: number): string {
 
 const CHECK_STEPS = [
   { title: '규칙 검사', desc: 'PDF 메타(용량·쪽수·텍스트 레이어) · 필수 구성 매칭' },
-  { title: '의미 진단', desc: '세부 요구 충족도 · 금지 규칙(규칙+시뮬레이션 범위)' },
+  { title: '의미 진단', desc: 'Workers AI 실호출 — 문서 총평·항목별 의미 피드백 (실패 시 규칙 엔진 폴백)' },
   { title: '근거 대조', desc: '원문 몇 쪽 · 실제 인용 문장 확인' },
 ];
 
@@ -44,10 +76,13 @@ export default function DocDoctor() {
   const [diffSource, setDiffSource] = useState<'revalidate' | 'reupload' | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<Record<string, 'A' | 'B' | 'C'>>({});
+  const [chosen, setChosen] = useState<Record<string, SuggestionId>>({});
   const [manual, setManual] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busySample, setBusySample] = useState<string | null>(null);
+  const [aiDiag, setAiDiag] = useState<AiDiagState>({ status: 'idle' });
+  const [aiFixes, setAiFixes] = useState<Record<string, AiFixState>>({});
+  const aiReqRef = useRef(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const reuploadRef = useRef<HTMLInputElement>(null);
@@ -55,6 +90,52 @@ export default function DocDoctor() {
   const topRef = useRef<HTMLDivElement>(null);
 
   const template = getStage(stageId);
+
+  /** 규칙 엔진 리포트를 먼저 보여 주고, Workers AI 의미 진단을 비동기로 이어서 채운다. */
+  const startAiDiagnosis = (created: DiagnosisReport) => {
+    const reqId = ++aiReqRef.current;
+    setAiDiag({ status: 'loading' });
+    setAiFixes({});
+    void runAiDiagnose(created).then((res) => {
+      if (aiReqRef.current !== reqId) return;
+      if (res.ok && res.source === 'workers-ai' && res.data && 'overall' in res.data) {
+        setAiDiag({
+          status: 'ok',
+          data: res.data as AiDiagnoseData,
+          model: res.model,
+          modelLabel: res.modelLabel,
+          latencyMs: res.latencyMs,
+        });
+      } else {
+        setAiDiag({
+          status: 'fallback',
+          error: res.error ?? 'Workers AI 호출에 실패했습니다. 규칙 엔진 결과로 계속 진행합니다.',
+        });
+      }
+    });
+  };
+
+  const runAiFixForItem = (item: ReportItem) => {
+    if (!report) return;
+    const reqId = aiReqRef.current;
+    setAiFixes((prev) => ({ ...prev, [item.key]: { status: 'loading' } }));
+    void runAiFix(report, item).then((res) => {
+      if (aiReqRef.current !== reqId) return;
+      setAiFixes((prev) => ({
+        ...prev,
+        [item.key]:
+          res.ok && res.source === 'workers-ai' && res.data && 'suggestion' in res.data
+            ? {
+                status: 'ok',
+                data: res.data as AiFixData,
+                model: res.model,
+                modelLabel: res.modelLabel,
+                latencyMs: res.latencyMs,
+              }
+            : { status: 'fallback', error: res.error ?? 'Workers AI 호출에 실패했습니다. 규칙 엔진 보완안을 사용하세요.' },
+      }));
+    });
+  };
 
   const finalize = (created: DiagnosisReport) => {
     setReport(created);
@@ -70,6 +151,7 @@ export default function DocDoctor() {
     setExpanded(firstIssue ? firstIssue.key : null);
     addOwnSubmission(submissionFromReport(created));
     setPhase('report');
+    startAiDiagnosis(created);
     setTimeout(() => topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
 
@@ -159,6 +241,7 @@ export default function DocDoctor() {
       setExpanded(firstIssue ? firstIssue.key : null);
       addOwnSubmission(submissionFromReport(created));
       setPhase('report');
+      startAiDiagnosis(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : '수정본 PDF를 진단하지 못했습니다.');
       setPhase('report');
@@ -172,15 +255,42 @@ export default function DocDoctor() {
     }
   };
 
+  const aiViewFor = (item: ReportItem): AiItemView | null => {
+    const fix = aiFixes[item.key];
+    if (fix?.status === 'ok' && fix.data?.suggestion) {
+      return { text: fix.data.suggestion, comment: fix.data.comment, modelLabel: fix.modelLabel, source: 'fix' };
+    }
+    if (aiDiag.status === 'ok' && aiDiag.data) {
+      const f = aiDiag.data.items.find((x) => x.key === item.key);
+      if (f && f.suggestion) return { text: f.suggestion, comment: f.comment, modelLabel: aiDiag.modelLabel, source: 'diag' };
+    }
+    return null;
+  };
+
   const applyDecision = (item: ReportItem) => {
     const sid = chosen[item.key] ?? 'A';
-    const sug = item.suggestions.find((s) => s.id === sid);
+    const manualText = manual[item.key] ?? '';
+    let sug: Suggestion | undefined;
+    if (sid === 'AI') {
+      const view = aiViewFor(item);
+      if (!view) {
+        setError('Workers AI 보완안이 아직 없습니다. 먼저 Workers AI 맞춤 보완안을 생성해 주세요.');
+        return;
+      }
+      sug = buildAiSuggestion(item, view.text, view.modelLabel);
+    } else {
+      sug = item.suggestions.find((s) => s.id === sid);
+    }
     if (!sug) return;
-    if (sid === 'C' && !(manual[item.key] ?? '').trim()) {
+    if (sid === 'C' && !manualText.trim()) {
       setError('직접 수정할 문안을 먼저 입력해 주세요.');
       return;
     }
-    const next = recordAppliedDecision(decisions, item, sug, manual[item.key] ?? '');
+    if (sid !== 'C' && !sug.apply) {
+      setError('이 항목에는 선택한 보완안을 자동 반영할 수 없습니다. 보완안 3 · 직접 수정을 사용해 주세요.');
+      return;
+    }
+    const next = recordAppliedDecision(decisions, item, sug, manualText);
     setDecisions(next);
     saveDecisions(next);
     setError(null);
@@ -231,7 +341,7 @@ export default function DocDoctor() {
         <div className="hero card">
           <div className="hero-eyebrow">
             <Badge tone="engine">규칙 엔진 실동작</Badge>
-            <Badge tone="sim">AI 의미 진단 = 규칙+시뮬레이션 범위</Badge>
+            <Badge tone="ai">Workers AI 실호출 · 무료 모델</Badge>
             <Badge tone="info">로그인·설치·결제·API 키 입력 없음</Badge>
           </div>
           <h1>
@@ -242,7 +352,9 @@ export default function DocDoctor() {
           <p className="hero-sub">
             기획서 PDF를 올리면 대회 요강 기준으로 <b>용량·쪽수·텍스트 레이어</b>를 규칙 엔진이 확인하고,
             필수 구성 8개 항목과 세부 요구·금지 문구를 <b>원문 몇 쪽 · 실제 인용 문장</b>과 함께 판정합니다.
-            AI는 후보와 근거만 제시하고, 최종 판단(반영·제출)은 참가자가 합니다.
+            이어서 <b>Cloudflare Workers AI(무료 모델)</b>를 실제로 호출해 문서 총평과 항목별 맞춤 보완 문장을 만들고,
+            무료 한도 초과·오류 시에는 규칙 엔진 결과로 자동 폴백합니다. AI는 참고 의견만 제시하고,
+            최종 판단(반영·제출)은 참가자가 합니다.
           </p>
         </div>
 
@@ -379,8 +491,9 @@ export default function DocDoctor() {
         </div>
 
         <p className="foot-note">
-          체험판 범위 안내 — 규칙 엔진(PDF 파싱·용량·쪽수·텍스트 레이어·필수 구성 매칭·금지 문구 패턴)은 실제로 동작합니다.
-          AI 의미 진단은 <b>규칙+시뮬레이션 범위</b>로 표시하며, 어떤 판정도 자동 제출·자동 수정하지 않습니다.
+          범위 안내 — 규칙 엔진(PDF 파싱·용량·쪽수·텍스트 레이어·필수 구성 매칭·금지 문구 패턴)은 실제로 동작합니다.
+          AI 의미 진단과 맞춤 보완 문장은 <b>Cloudflare Workers AI 실호출</b> 결과이며, 무료 한도 초과·오류 시
+          <b>규칙 엔진 폴백</b>으로 계속 동작합니다. 어떤 판정도 자동 제출·자동 수정하지 않습니다.
         </p>
       </section>
     );
@@ -412,7 +525,7 @@ export default function DocDoctor() {
               );
             })}
           </ol>
-          <p className="muted small">규칙을 확인했어요. 이제 내용을 읽고 있습니다 (약 1분).</p>
+          <p className="muted small">규칙 판정을 먼저 보여 드리고, 이어서 Workers AI 의미 진단이 채워집니다.</p>
         </div>
       </section>
     );
@@ -436,12 +549,15 @@ export default function DocDoctor() {
           className="btn btn-ghost"
           data-testid="new-diagnosis"
           onClick={() => {
+            aiReqRef.current += 1;
             setPhase('idle');
             setReport(null);
             setPendingFile(null);
             setDiffResult(null);
-                  setDiffSource(null);
+            setDiffSource(null);
             setError(null);
+            setAiDiag({ status: 'idle' });
+            setAiFixes({});
           }}
         >
           ← 다른 문서 진단
@@ -491,9 +607,16 @@ export default function DocDoctor() {
           <Badge tone="hitl" title="AI는 후보와 근거만 제시하며 최종 판단은 사람이 합니다.">
             AI 참고 판정 · 최종 판단은 참가자
           </Badge>
-          <Badge tone="sim" title="규칙 엔진은 실동작, AI 의미 진단은 규칙+시뮬레이션 범위입니다.">
-            규칙+시뮬레이션 범위
+          <Badge tone="engine" title="규칙 엔진 판정은 결정론적으로 동작하며 AI 결과와 분리해 표시됩니다.">
+            규칙 엔진 실동작
           </Badge>
+          {aiDiag.status === 'ok' && (
+            <Badge tone="ai" title={`${aiDiag.model ?? ''} · ${aiDiag.latencyMs ?? 0}ms`}>
+              Workers AI 실호출 · {aiDiag.modelLabel ?? '무료 모델'}
+            </Badge>
+          )}
+          {aiDiag.status === 'loading' && <Badge tone="ai">Workers AI 호출 중…</Badge>}
+          {aiDiag.status === 'fallback' && <Badge tone="neutral">Workers AI 폴백 · 규칙 엔진</Badge>}
         </div>
       </div>
 
@@ -507,6 +630,103 @@ export default function DocDoctor() {
           {error}
         </div>
       )}
+
+      <div className={`card ai-panel ai-panel-${aiDiag.status}`} data-testid="ai-panel" aria-live="polite">
+        <div className="ai-panel-head">
+          <div>
+            <div className="eyebrow-row">
+              <Badge tone="ai">Workers AI 실호출</Badge>
+              <Badge tone="engine">규칙 엔진 판정과 분리 표시</Badge>
+              {aiDiag.status === 'ok' && (
+                <span className="muted small" data-testid="ai-model">
+                  {aiDiag.modelLabel ?? 'Workers AI 무료 모델'} · {aiDiag.model ?? ''} · {aiDiag.latencyMs ?? 0}ms
+                </span>
+              )}
+              {aiDiag.status === 'fallback' && <Badge tone="neutral">규칙 엔진 폴백</Badge>}
+            </div>
+            <h2>
+              AI 의미 피드백 <span className="muted small">— 참고 의견, 최종 판단은 참가자</span>
+            </h2>
+          </div>
+        </div>
+
+        {aiDiag.status === 'loading' && (
+          <div className="ai-loading" data-testid="ai-loading">
+            <span className="spinner spinner-sm" aria-hidden="true" />
+            <p>
+              Workers AI 무료 모델이 문서를 읽고 총평과 항목별 피드백을 작성 중입니다… 규칙 엔진 판정은 위에 이미 표시되어
+              있습니다.
+            </p>
+          </div>
+        )}
+
+        {aiDiag.status === 'fallback' && (
+          <div className="alert alert-warn ai-fallback" role="status" data-testid="ai-fallback">
+            <b>규칙 엔진 폴백:</b> {aiDiag.error}
+            <div className="muted small">
+              규칙 엔진 판정·원문 인용·보완안·재검증은 그대로 동작합니다. 잠시 뒤 다시 진단하면 Workers AI를 다시 시도합니다.
+            </div>
+          </div>
+        )}
+
+        {aiDiag.status === 'ok' && aiDiag.data && (
+          <div className="ai-result" data-testid="ai-result">
+            <p className="ai-overall" data-testid="ai-overall">
+              {aiDiag.data.overall}
+            </p>
+            {(aiDiag.data.strengths.length > 0 || aiDiag.data.risks.length > 0) && (
+              <div className="ai-cols">
+                {aiDiag.data.strengths.length > 0 && (
+                  <div className="ai-list ai-strengths">
+                    <b>AI가 본 강점</b>
+                    <ul>
+                      {aiDiag.data.strengths.map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {aiDiag.data.risks.length > 0 && (
+                  <div className="ai-list ai-risks">
+                    <b>AI가 본 의미상 약점</b>
+                    <ul>
+                      {aiDiag.data.risks.map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+            {aiDiag.data.items.length > 0 && (
+              <div className="ai-feedback-list" data-testid="ai-feedback-list">
+                <b>항목별 Workers AI 의미 피드백</b>
+                {aiDiag.data.items.map((f) => {
+                  const target = report.items.find((i) => i.key === f.key);
+                  return (
+                    <div key={f.key} className="ai-feedback-item" data-testid={`ai-feedback-${f.key}`}>
+                      <div className="ai-feedback-title">
+                        <span className="ai-chip">Workers AI</span> {target?.title ?? f.key}
+                      </div>
+                      {f.comment && <p>{f.comment}</p>}
+                      {f.suggestion && (
+                        <details className="ai-suggestion-detail">
+                          <summary>맞춤 보완 문장 보기</summary>
+                          <pre className="sug-text">{f.suggestion}</pre>
+                        </details>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <p className="muted small">
+              문서 발췌 텍스트(최대 6,000자)만 Workers AI 무료 모델에 전송하며 서버에 저장하지 않습니다. AI 결과는 참고
+              자료이고, 반영·수정·제출은 참가자가 결정합니다.
+            </p>
+          </div>
+        )}
+      </div>
 
       {diffResult && (
         <div className="card diff-card" ref={revalRef} data-testid="reval-panel">
@@ -601,7 +821,7 @@ export default function DocDoctor() {
                     <span className="checklist-title">{it.title}</span>
                     <span className={`dec-chip dec-${d.status}`}>
                       {d.status === 'applied' ? '반영' : d.status === 'held' ? '보류' : '직접 수정'} · 보완안{' '}
-                      {d.suggestionId === 'A' ? '1' : d.suggestionId === 'B' ? '2' : '3'}
+                      {d.suggestionId === 'AI' ? 'AI' : d.suggestionId === 'A' ? '1' : d.suggestionId === 'B' ? '2' : '3'}
                     </span>
                   </li>
                 );
@@ -632,6 +852,10 @@ export default function DocDoctor() {
           const decision = decisions[item.key];
           const sid = chosen[item.key] ?? 'A';
           const isIssue = item.verdict === 'danger' || item.verdict === 'warn';
+          const aiView = aiViewFor(item);
+          const aiFixState = aiFixes[item.key];
+          const diagFeedback = aiDiag.status === 'ok' ? aiDiag.data?.items.find((x) => x.key === item.key) : undefined;
+          const showAiCard = item.kind === 'section' || item.kind === 'forbidden';
           return (
             <article
               key={item.key}
@@ -732,9 +956,25 @@ export default function DocDoctor() {
                         </div>
                       )}
 
-                      {isIssue && item.suggestions.length > 0 && (
+                      {isIssue && diagFeedback && diagFeedback.comment && (
+                        <div className="ai-item-feedback" data-testid={`ai-item-feedback-${item.key}`}>
+                          <div className="ai-item-head">
+                            <Badge tone="ai">Workers AI 실호출 · 의미 피드백</Badge>
+                            <span className="muted small">규칙 엔진 판정과 별개인 AI 참고 의견</span>
+                          </div>
+                          <p className="ai-comment">{diagFeedback.comment}</p>
+                        </div>
+                      )}
+
+                      {isIssue && (item.suggestions.length > 0 || showAiCard) && (
                         <div className="suggestions" data-testid={`suggestions-${item.key}`}>
-                          <h3>AI 보완 제안 — 사람이 고릅니다</h3>
+                          <h3>보완 제안 — 사람이 고릅니다</h3>
+                          {item.suggestions.length > 0 && (
+                            <div className="sug-source-label">
+                              <Badge tone="engine">규칙 엔진</Badge>
+                              <span className="muted small">템플릿 보완안 {item.suggestions.length}가지</span>
+                            </div>
+                          )}
                           <div className="sug-list" role="radiogroup" aria-label={`${item.title} 보완안`}>
                             {item.suggestions.map((s) => (
                               <div
@@ -771,6 +1011,83 @@ export default function DocDoctor() {
                                 )}
                               </div>
                             ))}
+
+                            {showAiCard && aiFixState?.status === 'loading' && (
+                              <div className="sug-card ai-sug-card" data-testid={`ai-fix-loading-${item.key}`}>
+                                <div className="ai-fix-top">
+                                  <Badge tone="ai">Workers AI 실호출</Badge>
+                                  <span className="muted small">이 항목만 보고 맞춤 보완 문장을 쓰는 중…</span>
+                                </div>
+                              </div>
+                            )}
+
+                            {showAiCard && aiFixState?.status !== 'loading' && aiView && (
+                              <div className={`sug-card ai-sug-card ${sid === 'AI' ? 'on' : ''}`} data-testid={`ai-fix-card-${item.key}`}>
+                                <div className="ai-fix-top">
+                                  <Badge tone="ai">Workers AI 실호출</Badge>
+                                  <span className="muted small" data-testid={`ai-fix-model-${item.key}`}>
+                                    {aiView.modelLabel ?? 'Workers AI 무료 모델'} ·{' '}
+                                    {aiView.source === 'fix' ? '항목 집중 생성' : '문서 진단에서 생성'}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="sug-head"
+                                  role="radio"
+                                  aria-checked={sid === 'AI'}
+                                  data-testid={`suggestion-${item.key}-AI`}
+                                  onClick={() => setChosen((prev) => ({ ...prev, [item.key]: 'AI' }))}
+                                >
+                                  <span className="sug-radio" aria-hidden="true">
+                                    {sid === 'AI' ? '●' : '○'}
+                                  </span>
+                                  <span className="sug-label">보완안 AI · Workers AI 맞춤 문장</span>
+                                </button>
+                                {aiView.comment && <p className="sug-desc">{aiView.comment}</p>}
+                                <pre className="sug-text ai-sug-text" data-testid={`ai-fix-text-${item.key}`}>
+                                  {aiView.text}
+                                </pre>
+                                <div className="sug-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    data-testid={`ai-fix-regen-${item.key}`}
+                                    onClick={() => runAiFixForItem(item)}
+                                  >
+                                    Workers AI로 다시 생성
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {showAiCard && aiFixState?.status !== 'loading' && !aiView && aiFixState?.status === 'fallback' && (
+                              <div className="sug-card ai-sug-card ai-fallback-card" data-testid={`ai-fix-fallback-${item.key}`}>
+                                <div className="ai-fix-top">
+                                  <Badge tone="neutral">규칙 엔진 폴백</Badge>
+                                  <span className="muted small">{aiFixState.error}</span>
+                                </div>
+                                <p className="sug-desc">위 규칙 엔진 보완안 1·2를 그대로 사용할 수 있습니다.</p>
+                              </div>
+                            )}
+
+                            {showAiCard && aiFixState?.status !== 'loading' && !aiView && aiFixState?.status !== 'fallback' && (
+                              <div className="sug-card ai-sug-card" data-testid={`ai-fix-empty-${item.key}`}>
+                                <div className="ai-fix-top">
+                                  <Badge tone="ai">Workers AI 실호출</Badge>
+                                  <span className="muted small">규칙 템플릿 대신 이 항목에 맞춘 문장을 무료 모델로 생성합니다</span>
+                                </div>
+                                <div className="sug-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    data-testid={`ai-fix-btn-${item.key}`}
+                                    onClick={() => runAiFixForItem(item)}
+                                  >
+                                    Workers AI 맞춤 보완안 생성
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
                           <div className="sug-actions">
                             <button

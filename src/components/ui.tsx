@@ -36,7 +36,7 @@ export function Badge({
   title,
 }: {
   children: ReactNode;
-  tone?: 'info' | 'sim' | 'example' | 'engine' | 'neutral' | 'hitl';
+  tone?: 'info' | 'sim' | 'example' | 'engine' | 'neutral' | 'hitl' | 'ai';
   title?: string;
 }) {
   return (

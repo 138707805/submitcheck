@@ -1,3 +1,7 @@
 name = "submitcheck"
 compatibility_date = "2026-12-01"
 pages_build_output_dir = "dist"
+
+# Cloudflare Workers AI — 무료 모델 실호출 (functions/api/ai-diagnose.ts)
+[ai]
+binding = "AI"

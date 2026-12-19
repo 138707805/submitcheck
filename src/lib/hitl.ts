@@ -8,6 +8,7 @@ import type {
   ReportItem,
   StageTemplate,
   Suggestion,
+  SuggestionId,
 } from './types';
 
 /**
@@ -22,7 +23,7 @@ export type DecisionStatus = 'applied' | 'held' | 'manual';
 export interface Decision {
   itemKey: string;
   status: DecisionStatus;
-  suggestionId: 'A' | 'B' | 'C';
+  suggestionId: SuggestionId;
   text: string;
   apply: FixAction | null;
   updatedAt: string;
