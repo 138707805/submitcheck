@@ -56,7 +56,7 @@ export default function App() {
         </div>
       </header>
 
-      <nav className="tool-tabs" aria-label="참가자 기능" hidden={mode !== 'participant'}>
+      <nav className="tool-tabs" aria-label="핵심 기능" hidden={mode !== 'participant'}>
         <div className="tool-tabs-inner">
           <button
             type="button"
@@ -75,6 +75,10 @@ export default function App() {
           >
             <b>② 링크 닥터</b>
             <small>프로토타입 URL 체험 조건 검증</small>
+          </button>
+          <button type="button" data-testid="tool-admin-queue" onClick={() => setMode('admin')}>
+            <b>③ 픽스 &amp; 큐</b>
+            <small>운영진 형식 검수 큐 · 승인 후 안내 문안</small>
           </button>
         </div>
       </nav>
