@@ -356,6 +356,24 @@ export default function DocDoctor() {
             무료 한도 초과·오류 시에는 규칙 엔진 결과로 자동 폴백합니다. AI는 참고 의견만 제시하고,
             최종 판단(반영·제출)은 참가자가 합니다.
           </p>
+          <div className="hero-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-lg"
+              data-testid="hero-sample-btn"
+              disabled={!!busySample}
+              onClick={() => {
+                const full = SAMPLES.find((s) => s.id === 'full');
+                if (full) void runSample(full);
+              }}
+            >
+              {busySample === 'full' ? '샘플 불러오는 중…' : '예시 기획서로 바로 체험하기'}
+            </button>
+            <span className="muted small">
+              내 PDF가 없어도 됩니다. 실제 제출본 샘플로 바로 진단해 보세요. 내 파일이 있으면 아래 2단계에서 올리면
+              됩니다.
+            </span>
+          </div>
         </div>
 
         <div className="card step-card">
@@ -383,6 +401,10 @@ export default function DocDoctor() {
           </div>
           <p className="muted small">
             {template.sourceNote} · 기본 점검 기준 {template.maxPages}쪽·{template.maxMB}MB 이내
+          </p>
+          <p className="muted small">
+            3차는 프로토타입 제출 단계라 PDF 문서 제출물이 없어, 문서 진단은 1차·2차·4차만 제공합니다. 프로토타입
+            체험 조건은 위 ② 링크 닥터에서 확인할 수 있습니다.
           </p>
         </div>
 

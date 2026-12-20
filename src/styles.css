@@ -174,6 +174,11 @@ p {
   padding: 0 20px;
   display: flex;
   gap: 6px;
+  overflow-x: auto;
+}
+
+.tool-tabs button {
+  flex: none;
 }
 
 .tool-tabs button {
@@ -283,6 +288,12 @@ p {
 
 .btn-primary:hover:not(:disabled) {
   background: #244bd0;
+}
+
+.btn-primary:disabled {
+  background: #e5e7eb;
+  color: #94a3b8;
+  opacity: 1;
 }
 
 .btn-secondary {
@@ -562,6 +573,18 @@ p {
   color: #374151;
   font-size: 15px;
   max-width: 860px;
+}
+
+.hero-actions {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.hero-actions .muted {
+  max-width: 520px;
 }
 
 /* ---------- doc doctor ---------- */
