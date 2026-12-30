@@ -2134,11 +2134,18 @@ p {
     padding: 7px 12px;
     font-size: 13px;
   }
+  /* 세 기능이 한 줄에 다 보이게 똑같이 나누고 설명은 숨긴다 */
   .tool-tabs-inner {
     padding: 0 10px;
   }
   .tool-tabs button {
-    padding: 10px 10px 8px;
+    flex: 1;
+    align-items: center;
+    padding: 12px 4px 10px;
+    white-space: nowrap;
+  }
+  .tool-tabs button small {
+    display: none;
   }
   .main {
     padding: 14px 12px 60px;
