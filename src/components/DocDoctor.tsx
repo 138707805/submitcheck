@@ -19,7 +19,6 @@ import {
   saveDecisions,
   type DecisionMap,
 } from '../lib/hitl';
-import { parsePdfFile } from '../lib/pdf';
 import { loadSampleFile, SAMPLES, type SampleDef } from '../lib/samples';
 import { addOwnSubmission, submissionFromReport } from '../lib/admin';
 import { STAGE_LIST, getStage } from '../lib/templates';
@@ -64,6 +63,14 @@ const CHECK_STEPS = [
   { title: '의미 진단', desc: 'Workers AI 실호출 — 문서 총평·항목별 의미 피드백 (실패 시 규칙 엔진 폴백)' },
   { title: '근거 대조', desc: '원문 몇 쪽 · 실제 인용 문장 확인' },
 ];
+
+/** pdf.js는 용량이 커서 첫 화면이 아니라 PDF를 읽을 때 불러온다 */
+async function parsePdfFile(file: File) {
+  const pdf = await import('../lib/pdf').catch(() => {
+    throw new Error('PDF 읽기 도구를 불러오지 못했습니다. 연결을 확인하고 화면을 새로고침해 주세요.');
+  });
+  return pdf.parsePdfFile(file);
+}
 
 export default function DocDoctor() {
   const [stageId, setStageId] = useState<StageId>('proposal1');
